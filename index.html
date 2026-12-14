@@ -1,0 +1,832 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Kaku-Prism MP4 Player & Exporter</title>
+<style>
+  * {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+    user-select: none;
+  }
+  body {
+    background-color: #0b0b0e;
+    color: #e0e0e6;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    height: 100vh;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  #stage {
+    position: relative;
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: radial-gradient(circle at center, #181820 0%, #09090b 100%);
+    overflow: hidden;
+    cursor: pointer;
+  }
+  canvas {
+    max-width: 100%;
+    max-height: 100%;
+    box-shadow: 0 20px 50px rgba(0, 0, 0, 0.85);
+    display: block;
+  }
+  #drop-hint {
+    position: absolute;
+    inset: 24px;
+    border: 2px dashed rgba(255, 255, 255, 0.25);
+    border-radius: 16px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    pointer-events: none;
+    transition: opacity 0.2s ease, border-color 0.2s ease;
+    background: rgba(15, 15, 20, 0.65);
+    backdrop-filter: blur(6px);
+  }
+  #drop-hint.hidden {
+    opacity: 0;
+  }
+  body.dragover #drop-hint {
+    opacity: 1 !important;
+    border-color: #6ee7b7;
+    background: rgba(20, 35, 30, 0.82);
+  }
+  .hint-title {
+    font-size: 1.1rem;
+    font-weight: 600;
+    letter-spacing: 0.05em;
+  }
+  .hint-sub {
+    font-size: 0.85rem;
+    color: #9ca3af;
+  }
+  #status-bar {
+    position: absolute;
+    top: 12px;
+    left: 14px;
+    background: rgba(0, 0, 0, 0.72);
+    color: #d8b4fe;
+    padding: 5px 12px;
+    border-radius: 6px;
+    font-size: 12px;
+    pointer-events: none;
+    z-index: 5;
+    border: 1px solid rgba(167, 139, 250, 0.25);
+  }
+  #status-bar.recording {
+    color: #fecaca;
+    background: rgba(127, 29, 29, 0.85);
+    border-color: #f87171;
+  }
+  #controls {
+    background: #131318;
+    border-top: 1px solid #262630;
+    padding: 10px 16px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px;
+    font-size: 12px;
+    z-index: 10;
+  }
+  button, select {
+    background: #252532;
+    color: #f3f4f6;
+    border: 1px solid #383848;
+    border-radius: 6px;
+    padding: 5px 10px;
+    font-size: 12px;
+    cursor: pointer;
+    transition: background 0.15s, border-color 0.15s;
+    white-space: nowrap;
+  }
+  button:hover, select:hover {
+    background: #323244;
+  }
+  button:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+  button.active {
+    background: #3b2d63;
+    border-color: #8b5cf6;
+    color: #ede9fe;
+  }
+  #btn-export {
+    background: #1e3a5f;
+    border-color: #3b82f6;
+    color: #dbeafe;
+    font-weight: 600;
+  }
+  #btn-export:hover:not(:disabled) {
+    background: #254b7c;
+  }
+  #btn-export.recording {
+    background: #991b1b;
+    border-color: #ef4444;
+    color: #fee2e2;
+  }
+  .seek-wrap {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex: 1;
+    min-width: 150px;
+  }
+  input[type="range"] {
+    accent-color: #a78bfa;
+    cursor: pointer;
+  }
+  #seek {
+    flex: 1;
+  }
+  .param-group {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px;
+    border-left: 1px solid #2a2a36;
+    padding-left: 12px;
+  }
+  label {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    color: #b4b4c0;
+    white-space: nowrap;
+  }
+  label input[type="range"] {
+    width: 68px;
+  }
+  .val-badge {
+    font-variant-numeric: tabular-nums;
+    color: #d8b4fe;
+    min-width: 34px;
+    text-align: right;
+  }
+  #time-display {
+    font-variant-numeric: tabular-nums;
+    color: #9ca3af;
+    min-width: 82px;
+    text-align: right;
+  }
+</style>
+</head>
+<body>
+
+<div id="stage">
+  <div id="status-bar">待機中：MP4をドロップまたは下の「ファイル選択」を押してください</div>
+  <canvas id="glcanvas"></canvas>
+  <div id="drop-hint">
+    <div class="hint-title">MP4ファイルを画面のどこかにドラッグ＆ドロップ</div>
+    <div class="hint-sub">または左下の「ファイル選択」ボタンからローカル動画を選択</div>
+  </div>
+</div>
+
+<div id="controls">
+  <button id="btn-open">ファイル選択</button>
+  <button id="btn-play">再生 / 停止</button>
+  <button id="btn-mute">消音: ON</button>
+  <button id="btn-export" disabled>MP4書き出し</button>
+
+  <div class="seek-wrap">
+    <input type="range" id="seek" min="0" max="1000" value="0">
+    <span id="time-display">00:00 / 00:00</span>
+  </div>
+
+  <div class="param-group">
+    <label>描画モード
+      <select id="blend-mode">
+        <option value="0">通常</option>
+        <option value="1">乗算</option>
+        <option value="2">オーバーレイ</option>
+        <option value="3" selected>覆い焼きカラー</option>
+      </select>
+    </label>
+    <label>不透明度
+      <input type="range" id="prism-opacity" min="0" max="100" value="80">
+      <span id="opacity-val" class="val-badge">80%</span>
+    </label>
+    <button id="btn-pulse" class="active">自動発光: ON</button>
+    <label>周期
+      <input type="range" id="pulse-period" min="1.0" max="5.0" step="0.1" value="2.5">
+      <span id="period-val" class="val-badge">2.5s</span>
+    </label>
+    <label>セル数
+      <input type="range" id="cell-size" min="8" max="80" value="22">
+    </label>
+    <label>発光強度
+      <input type="range" id="prism-intensity" min="0" max="150" value="85">
+    </label>
+    <label>屈折
+      <input type="range" id="refraction" min="0" max="100" value="25">
+    </label>
+    <label>目地
+      <input type="range" id="grid-line" min="0" max="100" value="35">
+    </label>
+  </div>
+</div>
+
+<input type="file" id="file-input" accept="video/*,.mp4,.mov,.webm" style="display:none">
+<video id="video" playsinline loop muted style="display:none"></video>
+
+<script>
+const canvas = document.getElementById('glcanvas');
+const gl = canvas.getContext('webgl2', { preserveDrawingBuffer: true }) || canvas.getContext('webgl', { preserveDrawingBuffer: true });
+const video = document.getElementById('video');
+const stage = document.getElementById('stage');
+const dropHint = document.getElementById('drop-hint');
+const statusBar = document.getElementById('status-bar');
+const fileInput = document.getElementById('file-input');
+
+const btnOpen = document.getElementById('btn-open');
+const btnPlay = document.getElementById('btn-play');
+const btnMute = document.getElementById('btn-mute');
+const btnExport = document.getElementById('btn-export');
+const btnPulse = document.getElementById('btn-pulse');
+const seekBar = document.getElementById('seek');
+const timeDisplay = document.getElementById('time-display');
+
+const selectBlendMode = document.getElementById('blend-mode');
+const sliderOpacity = document.getElementById('prism-opacity');
+const opacityVal = document.getElementById('opacity-val');
+const sliderPeriod = document.getElementById('pulse-period');
+const periodVal = document.getElementById('period-val');
+const sliderCellSize = document.getElementById('cell-size');
+const sliderIntensity = document.getElementById('prism-intensity');
+const sliderRefraction = document.getElementById('refraction');
+const sliderGridLine = document.getElementById('grid-line');
+
+if (!gl) {
+  statusBar.textContent = 'エラー: お使いのブラウザでWebGLが有効になっていません';
+}
+
+const vsSource = `
+  attribute vec2 a_position;
+  attribute vec2 a_texCoord;
+  varying vec2 v_texCoord;
+  void main() {
+    gl_Position = vec4(a_position, 0.0, 1.0);
+    v_texCoord = a_texCoord;
+  }
+`;
+
+const fsSource = `
+  precision highp float;
+  uniform sampler2D u_image;
+  uniform vec2 u_resolution;
+  uniform vec2 u_tilt;
+  uniform float u_time;
+  uniform float u_pulsePhase;
+  uniform float u_pulseEnabled;
+  uniform float u_cellCount;
+  uniform float u_intensity;
+  uniform float u_refraction;
+  uniform float u_gridAlpha;
+  uniform int u_blendMode;     // 0: 通常, 1: 乗算, 2: オーバーレイ, 3: 覆い焼きカラー
+  uniform float u_opacity;     // 0.0 ~ 1.0
+  varying vec2 v_texCoord;
+
+  vec3 spectralColor(float t) {
+    vec3 c = 0.5 + 0.5 * cos(6.2831853 * (t + vec3(0.0, 0.33, 0.67)));
+    return pow(c, vec3(0.95));
+  }
+
+  float hash21(vec2 p) {
+    p = fract(p * vec2(127.1, 311.7));
+    p += dot(p, p + 34.5);
+    return fract(p.x * p.y);
+  }
+
+  vec3 blendMultiply(vec3 base, vec3 blend) {
+    return base * blend;
+  }
+
+  vec3 blendOverlay(vec3 base, vec3 blend) {
+    vec3 lt = 2.0 * base * blend;
+    vec3 ge = 1.0 - 2.0 * (1.0 - base) * (1.0 - blend);
+    return mix(lt, ge, step(0.5, base));
+  }
+
+  vec3 blendColorDodge(vec3 base, vec3 blend) {
+    return min(vec3(1.0), base / max(vec3(0.004), 1.0 - min(blend, vec3(0.996))));
+  }
+
+  void main() {
+    float aspect = u_resolution.x / max(u_resolution.y, 1.0);
+    vec2 gridScale = vec2(u_cellCount, u_cellCount / aspect);
+
+    vec2 gridPos = v_texCoord * gridScale;
+    vec2 cellId = floor(gridPos);
+    vec2 cellUv = fract(gridPos) - 0.5;
+    vec2 normCellId = cellId / gridScale;
+
+    float cellRand = hash21(cellId);
+    float rDist = length(cellUv);
+    float theta = atan(cellUv.y, cellUv.x);
+
+    vec2 facetDir = normalize(cellUv + vec2(0.0001)) + u_tilt * 0.25;
+    vec2 refractOffset = (facetDir / gridScale) * u_refraction * 0.35;
+
+    float r = texture2D(u_image, clamp(v_texCoord - refractOffset * 1.15, 0.001, 0.999)).r;
+    float g = texture2D(u_image, clamp(v_texCoord - refractOffset * 1.00, 0.001, 0.999)).g;
+    float b = texture2D(u_image, clamp(v_texCoord - refractOffset * 0.85, 0.001, 0.999)).b;
+    vec3 baseColor = vec3(r, g, b);
+
+    float pulseCurve = sin(u_pulsePhase * 3.14159265);
+    pulseCurve = pow(max(0.0, pulseCurve), 2.0);
+    float autoSpin = u_pulseEnabled * (u_pulsePhase * 6.2831853);
+    float autoFlash = u_pulseEnabled * pulseCurve;
+
+    float baseSpin = (u_tilt.x * 3.2 + u_tilt.y * 2.6) + autoSpin + (cellRand - 0.5) * 0.65;
+    float rotTheta = theta + baseSpin;
+
+    float beamPrimary = abs(cos(rotTheta * 2.0));
+    beamPrimary = pow(beamPrimary, 2.4);
+
+    float beamSecondary = 0.5 + 0.5 * cos(rotTheta * 6.0 + sin(rotTheta * 2.0) * 0.8);
+    beamSecondary = pow(beamSecondary, 1.8);
+
+    float rayBrightness = clamp(beamPrimary * 0.85 + beamSecondary * 0.45, 0.0, 1.25);
+
+    float globalHueShift = dot(normCellId - 0.5, vec2(0.85, 0.35)) + (u_tilt.x - u_tilt.y) * 0.45 - autoFlash * 0.35;
+    float localAngleDispersion = (rotTheta / 6.2831853) * 2.0 + sin(rotTheta * 2.0) * 0.22;
+    vec3 prismColor = spectralColor(localAngleDispersion + globalHueShift);
+
+    vec3 metallicBase = vec3(0.22, 0.23, 0.25);
+    float centerConvergence = exp(-rDist * 9.0) * 0.45;
+
+    vec3 prismPattern = mix(metallicBase, prismColor * 1.15, rayBrightness) + vec3(centerConvergence);
+
+    float flashGain = u_intensity * (0.75 + autoFlash * 1.15);
+    vec3 prismLayer = clamp(prismPattern * flashGain, 0.0, 1.0);
+
+    vec3 blended;
+    if (u_blendMode == 0) {
+      blended = prismLayer;
+    } else if (u_blendMode == 1) {
+      blended = blendMultiply(baseColor, mix(vec3(1.0), prismLayer * 1.45, 0.88));
+    } else if (u_blendMode == 2) {
+      blended = blendOverlay(baseColor, prismLayer);
+    } else {
+      blended = blendColorDodge(baseColor, prismLayer * 0.82);
+    }
+
+    vec3 finalColor = mix(baseColor, blended, u_opacity);
+
+    vec2 edgeDist = 0.5 - abs(cellUv);
+    float minEdge = min(edgeDist.x, edgeDist.y);
+    float cellGrid = smoothstep(0.0, 0.032, minEdge);
+    finalColor *= mix(1.0, mix(0.45, 1.02, cellGrid), u_gridAlpha * u_opacity);
+
+    gl_FragColor = vec4(finalColor, 1.0);
+  }
+`;
+
+function createShader(gl, type, source) {
+  const shader = gl.createShader(type);
+  gl.shaderSource(shader, source);
+  gl.compileShader(shader);
+  if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+    const err = gl.getShaderInfoLog(shader);
+    console.error(err);
+    statusBar.textContent = 'シェーダーエラー: ' + err;
+    gl.deleteShader(shader);
+    return null;
+  }
+  return shader;
+}
+
+const program = gl.createProgram();
+gl.attachShader(program, createShader(gl, gl.VERTEX_SHADER, vsSource));
+gl.attachShader(program, createShader(gl, gl.FRAGMENT_SHADER, fsSource));
+gl.linkProgram(program);
+gl.useProgram(program);
+
+const posBuffer = gl.createBuffer();
+gl.bindBuffer(gl.ARRAY_BUFFER, posBuffer);
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([
+  -1, -1,  1, -1, -1,  1,
+  -1,  1,  1, -1,  1,  1
+]), gl.STATIC_DRAW);
+
+const posLoc = gl.getAttribLocation(program, 'a_position');
+gl.enableVertexAttribArray(posLoc);
+gl.vertexAttribPointer(posLoc, 2, gl.FLOAT, false, 0, 0);
+
+const texBuffer = gl.createBuffer();
+gl.bindBuffer(gl.ARRAY_BUFFER, texBuffer);
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([
+  0, 1,  1, 1,  0, 0,
+  0, 0,  1, 1,  1, 0
+]), gl.STATIC_DRAW);
+
+const texLoc = gl.getAttribLocation(program, 'a_texCoord');
+gl.enableVertexAttribArray(texLoc);
+gl.vertexAttribPointer(texLoc, 2, gl.FLOAT, false, 0, 0);
+
+const texture = gl.createTexture();
+gl.bindTexture(gl.TEXTURE_2D, texture);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+
+const uResLoc = gl.getUniformLocation(program, 'u_resolution');
+const uTiltLoc = gl.getUniformLocation(program, 'u_tilt');
+const uTimeLoc = gl.getUniformLocation(program, 'u_time');
+const uPulsePhaseLoc = gl.getUniformLocation(program, 'u_pulsePhase');
+const uPulseEnabledLoc = gl.getUniformLocation(program, 'u_pulseEnabled');
+const uCellLoc = gl.getUniformLocation(program, 'u_cellCount');
+const uIntLoc = gl.getUniformLocation(program, 'u_intensity');
+const uRefLoc = gl.getUniformLocation(program, 'u_refraction');
+const uGridLoc = gl.getUniformLocation(program, 'u_gridAlpha');
+const uBlendModeLoc = gl.getUniformLocation(program, 'u_blendMode');
+const uOpacityLoc = gl.getUniformLocation(program, 'u_opacity');
+
+let targetTilt = { x: 0.15, y: 0.15 };
+let currentTilt = { x: 0.15, y: 0.15 };
+let lastMouseMoveTime = 0;
+let autoPulseEnabled = true;
+let pulsePhase = 0.0;
+let lastFrameTime = performance.now();
+let currentObjectUrl = null;
+let loadedFileName = 'prism_output';
+
+// 書き出し（録画）用の状態変数
+let mediaRecorder = null;
+let recordedChunks = [];
+let isExporting = false;
+let wasMutedBeforeExport = true;
+
+window.addEventListener('mousemove', (e) => {
+  const nx = (e.clientX / window.innerWidth) * 2.0 - 1.0;
+  const ny = -((e.clientY / window.innerHeight) * 2.0 - 1.0);
+  targetTilt.x = nx;
+  targetTilt.y = ny;
+  lastMouseMoveTime = performance.now();
+});
+
+sliderOpacity.addEventListener('input', () => {
+  opacityVal.textContent = `${sliderOpacity.value}%`;
+});
+
+sliderPeriod.addEventListener('input', () => {
+  periodVal.textContent = `${parseFloat(sliderPeriod.value).toFixed(1)}s`;
+});
+
+btnPulse.addEventListener('click', () => {
+  autoPulseEnabled = !autoPulseEnabled;
+  btnPulse.textContent = autoPulseEnabled ? '自動発光: ON' : '自動発光: OFF';
+  btnPulse.classList.toggle('active', autoPulseEnabled);
+});
+
+function loadVideoFile(file) {
+  if (!file) return;
+  if (isExporting) stopExport(true);
+
+  loadedFileName = file.name.replace(/\.[^/.]+$/, '');
+  statusBar.textContent = `読み込み中: ${file.name} ...`;
+
+  if (currentObjectUrl) {
+    URL.revokeObjectURL(currentObjectUrl);
+  }
+  currentObjectUrl = URL.createObjectURL(file);
+  video.src = currentObjectUrl;
+  video.loop = true;
+  video.load();
+
+  video.play().then(() => {
+    dropHint.classList.add('hidden');
+    btnExport.disabled = false;
+    statusBar.textContent = `再生中: ${file.name}`;
+  }).catch((err) => {
+    dropHint.classList.add('hidden');
+    btnExport.disabled = false;
+    statusBar.textContent = `準備完了（クリックで再生）: ${file.name}`;
+    console.warn(err);
+  });
+}
+
+video.addEventListener('loadedmetadata', () => {
+  canvas.width = video.videoWidth || 1280;
+  canvas.height = video.videoHeight || 720;
+  gl.viewport(0, 0, canvas.width, canvas.height);
+});
+
+video.addEventListener('error', () => {
+  const code = video.error ? video.error.code : '不明';
+  statusBar.textContent = `動画エラー (コード ${code}): 非対応のコーデックの可能性があります`;
+});
+
+// サポートされている最適なMP4/WebM MIMEタイプを選択
+function getSupportedMimeType() {
+  const candidates = [
+    'video/mp4;codecs=avc1.42E01E,mp4a.40.2',
+    'video/mp4;codecs=avc1',
+    'video/mp4',
+    'video/webm;codecs=vp9,opus',
+    'video/webm;codecs=vp8,opus',
+    'video/webm'
+  ];
+  for (const type of candidates) {
+    if (typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(type)) {
+      return type;
+    }
+  }
+  return '';
+}
+
+// 書き出し開始処理
+async function startExport() {
+  if (!video.src || isExporting) return;
+
+  const mimeType = getSupportedMimeType();
+  if (!mimeType) {
+    statusBar.textContent = 'エラー: このブラウザは動画の書き出し(MediaRecorder)に対応していません';
+    return;
+  }
+
+  isExporting = true;
+  recordedChunks = [];
+  btnExport.textContent = '書き出し停止';
+  btnExport.classList.add('recording');
+  statusBar.classList.add('recording');
+
+  // ループを一時解除し、先頭(0秒)から再生する
+  video.pause();
+  video.loop = false;
+  video.currentTime = 0;
+  pulsePhase = 0.0;
+
+  // 音声トラックを取得するため一時的にミュート解除（スピーカー出力を防ぐためWebAudioまたはボリューム制御）
+  wasMutedBeforeExport = video.muted;
+  video.muted = false;
+
+  // シーク完了を待つ
+  await new Promise((resolve) => {
+    if (video.currentTime === 0 && video.readyState >= 2) {
+      resolve();
+    } else {
+      video.addEventListener('seeked', resolve, { once: true });
+    }
+  });
+
+  // Canvasの60fps映像ストリームを取得
+  const canvasStream = canvas.captureStream(60);
+  const combinedStream = new MediaStream();
+  canvasStream.getVideoTracks().forEach(track => combinedStream.addTrack(track));
+
+  // 元動画の音声トラックがあれば結合
+  try {
+    const vidStream = video.captureStream ? video.captureStream() : (video.mozCaptureStream ? video.mozCaptureStream() : null);
+    if (vidStream) {
+      vidStream.getAudioTracks().forEach(track => combinedStream.addTrack(track));
+    }
+  } catch (e) {
+    console.warn('音声トラックのキャプチャをスキップ:', e);
+  }
+
+  // 高ビットレート（12Mbps）で録画設定
+  const options = {
+    mimeType: mimeType,
+    videoBitsPerSecond: 12000000
+  };
+
+  try {
+    mediaRecorder = new MediaRecorder(combinedStream, options);
+  } catch (e) {
+    mediaRecorder = new MediaRecorder(combinedStream);
+  }
+
+  const isMp4 = (mediaRecorder.mimeType || mimeType).includes('mp4');
+  const ext = isMp4 ? 'mp4' : 'webm';
+
+  mediaRecorder.ondataavailable = (e) => {
+    if (e.data && e.data.size > 0) {
+      recordedChunks.push(e.data);
+    }
+  };
+
+  mediaRecorder.onstop = () => {
+    const blob = new Blob(recordedChunks, { type: mediaRecorder.mimeType || mimeType });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.style.display = 'none';
+    a.href = url;
+    a.download = `${loadedFileName}_prism.${ext}`;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => {
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    }, 1000);
+
+    // プレイヤーの状態を元に戻す
+    isExporting = false;
+    video.loop = true;
+    video.muted = wasMutedBeforeExport;
+    btnMute.textContent = video.muted ? '消音: ON' : '消音: OFF';
+    btnExport.textContent = 'MP4書き出し';
+    btnExport.classList.remove('recording');
+    statusBar.classList.remove('recording');
+    statusBar.textContent = `書き出し完了: ${loadedFileName}_prism.${ext}`;
+  };
+
+  mediaRecorder.start(100);
+  video.play();
+}
+
+function stopExport(cancel = false) {
+  if (!isExporting) return;
+  if (cancel && mediaRecorder) {
+    mediaRecorder.onstop = null;
+  }
+  if (mediaRecorder && mediaRecorder.state !== 'inactive') {
+    mediaRecorder.stop();
+  }
+  if (cancel) {
+    isExporting = false;
+    video.loop = true;
+    video.muted = wasMutedBeforeExport;
+    btnExport.textContent = 'MP4書き出し';
+    btnExport.classList.remove('recording');
+    statusBar.classList.remove('recording');
+  }
+}
+
+// 書き出し中に動画が最後まで再生されたら自動完了
+video.addEventListener('ended', () => {
+  if (isExporting) {
+    stopExport(false);
+  }
+});
+
+btnExport.addEventListener('click', () => {
+  if (isExporting) {
+    stopExport(false);
+  } else {
+    startExport();
+  }
+});
+
+btnOpen.addEventListener('click', (e) => {
+  e.stopPropagation();
+  fileInput.value = '';
+  fileInput.click();
+});
+
+stage.addEventListener('click', () => {
+  if (isExporting) return;
+  if (!video.src) {
+    fileInput.value = '';
+    fileInput.click();
+  } else {
+    if (video.paused) {
+      video.play();
+      statusBar.textContent = statusBar.textContent.replace('一時停止', '再生中');
+    } else {
+      video.pause();
+      statusBar.textContent = statusBar.textContent.replace('再生中', '一時停止');
+    }
+  }
+});
+
+fileInput.addEventListener('change', (e) => {
+  if (e.target.files && e.target.files[0]) {
+    loadVideoFile(e.target.files[0]);
+  }
+});
+
+btnPlay.addEventListener('click', () => {
+  if (!video.src || isExporting) return;
+  video.paused ? video.play() : video.pause();
+});
+
+btnMute.addEventListener('click', () => {
+  if (isExporting) return;
+  video.muted = !video.muted;
+  btnMute.textContent = video.muted ? '消音: ON' : '消音: OFF';
+});
+
+let dragCounter = 0;
+window.addEventListener('dragenter', (e) => {
+  e.preventDefault();
+  e.stopPropagation();
+  dragCounter++;
+  document.body.classList.add('dragover');
+});
+
+window.addEventListener('dragover', (e) => {
+  e.preventDefault();
+  e.stopPropagation();
+  if (e.dataTransfer) {
+    e.dataTransfer.dropEffect = 'copy';
+  }
+});
+
+window.addEventListener('dragleave', (e) => {
+  e.preventDefault();
+  e.stopPropagation();
+  dragCounter--;
+  if (dragCounter <= 0) {
+    dragCounter = 0;
+    document.body.classList.remove('dragover');
+  }
+});
+
+window.addEventListener('drop', (e) => {
+  e.preventDefault();
+  e.stopPropagation();
+  dragCounter = 0;
+  document.body.classList.remove('dragover');
+
+  const files = e.dataTransfer && e.dataTransfer.files;
+  if (files && files.length > 0) {
+    loadVideoFile(files[0]);
+  }
+});
+
+function formatTime(sec) {
+  if (!isFinite(sec)) return '00:00';
+  const m = Math.floor(sec / 60).toString().padStart(2, '0');
+  const s = Math.floor(sec % 60).toString().padStart(2, '0');
+  return `${m}:${s}`;
+}
+
+let isSeeking = false;
+seekBar.addEventListener('input', () => {
+  if (isExporting) return;
+  isSeeking = true;
+  if (video.duration) {
+    video.currentTime = (seekBar.value / 1000) * video.duration;
+  }
+});
+seekBar.addEventListener('change', () => { isSeeking = false; });
+
+function render(now) {
+  const dt = (now - lastFrameTime) * 0.001;
+  lastFrameTime = now;
+  const t = now * 0.001;
+
+  const period = parseFloat(sliderPeriod.value);
+  if (autoPulseEnabled) {
+    pulsePhase = (pulsePhase + dt / period) % 1.0;
+  }
+
+  if (now - lastMouseMoveTime > 2000) {
+    targetTilt.x = Math.sin(t * 0.75) * 0.45;
+    targetTilt.y = Math.cos(t * 0.55) * 0.35;
+  }
+
+  currentTilt.x += (targetTilt.x - currentTilt.x) * 0.08;
+  currentTilt.y += (targetTilt.y - currentTilt.y) * 0.08;
+
+  if (video.readyState >= video.HAVE_CURRENT_DATA) {
+    try {
+      gl.bindTexture(gl.TEXTURE_2D, texture);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, video);
+
+      gl.uniform2f(uResLoc, canvas.width, canvas.height);
+      gl.uniform2f(uTiltLoc, currentTilt.x, currentTilt.y);
+      gl.uniform1f(uTimeLoc, t);
+      gl.uniform1f(uPulsePhaseLoc, pulsePhase);
+      gl.uniform1f(uPulseEnabledLoc, autoPulseEnabled ? 1.0 : 0.0);
+      gl.uniform1f(uCellLoc, parseFloat(sliderCellSize.value));
+      gl.uniform1f(uIntLoc, parseFloat(sliderIntensity.value) / 100.0);
+      gl.uniform1f(uRefLoc, parseFloat(sliderRefraction.value) / 100.0);
+      gl.uniform1f(uGridLoc, parseFloat(sliderGridLine.value) / 100.0);
+      gl.uniform1i(uBlendModeLoc, parseInt(selectBlendMode.value, 10));
+      gl.uniform1f(uOpacityLoc, parseFloat(sliderOpacity.value) / 100.0);
+
+      gl.drawArrays(gl.TRIANGLES, 0, 6);
+    } catch (e) {
+      statusBar.textContent = '描画エラー: ' + e.message;
+    }
+
+    if (!isSeeking && video.duration) {
+      seekBar.value = (video.currentTime / video.duration) * 1000;
+      timeDisplay.textContent = `${formatTime(video.currentTime)} / ${formatTime(video.duration)}`;
+
+      if (isExporting) {
+        const pct = Math.min(100, Math.round((video.currentTime / video.duration) * 100));
+        statusBar.textContent = `● 書き出し中 (${pct}%) - ${formatTime(video.currentTime)} / ${formatTime(video.duration)}`;
+      }
+    }
+  }
+
+  requestAnimationFrame(render);
+}
+
+requestAnimationFrame(render);
+</script>
+</body>
+</html>
